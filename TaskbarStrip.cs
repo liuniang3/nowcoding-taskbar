@@ -325,7 +325,7 @@ namespace NowCodingQuotaTray
         private readonly ToolTip hint = new ToolTip { InitialDelay = 350, AutoPopDelay = 7000 };
         private TaskbarPreferences preferences = TaskbarPreferences.Default;
         private Snapshot value;
-        private bool stale, configured, busy, light, nativeGlass;
+        private bool stale, configured, busy, light, perPixelAlpha;
         private int dpi = 96;
 
         internal TaskbarStrip()
@@ -340,7 +340,6 @@ namespace NowCodingQuotaTray
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
             light = TaskbarDock.LightTheme();
-            ResizeRegion();
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -357,7 +356,8 @@ namespace NowCodingQuotaTray
         protected override void OnHandleCreated(EventArgs args)
         {
             base.OnHandleCreated(args);
-            nativeGlass = TaskbarGlass.TryEnable(Handle, light);
+            perPixelAlpha = TaskbarGlass.TryEnable(Handle);
+            ResizeRegion();
             ApplyOpacity();
         }
 
@@ -369,7 +369,7 @@ namespace NowCodingQuotaTray
 
         private void ResizeRegion()
         {
-            if (Width <= 0 || Height <= 0) return;
+            if (!IsHandleCreated || Width <= 0 || Height <= 0) return;
             using (var outline = Rounded(new RectangleF(0, 0, Width, Height), P(9)))
             {
                 var old = Region;
@@ -392,14 +392,12 @@ namespace NowCodingQuotaTray
             Invalidate();
         }
 
-        private void ApplyOpacity() { Opacity = nativeGlass ? 1.0 : preferences.Opacity / 100.0; }
+        private void ApplyOpacity() { Opacity = perPixelAlpha ? 1.0 : preferences.Opacity / 100.0; }
 
         internal void SetData(Snapshot snapshot, bool bound, bool loading, bool old, bool example, int minutes, string error)
         {
             value = snapshot; stale = old; configured = bound; busy = loading;
-            var theme = TaskbarDock.LightTheme();
-            if (nativeGlass && light != theme) TaskbarGlass.Theme(Handle, theme);
-            light = theme;
+            light = TaskbarDock.LightTheme();
             string description = example ? "Now Coding · 示例数据" : "Now Coding 订阅额度";
             if (value != null)
             {
@@ -431,7 +429,7 @@ namespace NowCodingQuotaTray
         protected override void OnPaint(PaintEventArgs args)
         {
             if (Width <= 0 || Height <= 0) return;
-            if (nativeGlass)
+            if (perPixelAlpha)
             {
                 using (var frame = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb))
                 {
@@ -445,12 +443,13 @@ namespace NowCodingQuotaTray
 
         private void PaintStrip(Graphics g, int opacity)
         {
+            var panel = light ? Color.FromArgb(233, 244, 251) : Color.FromArgb(28, 38, 49);
             g.Clear(Color.Transparent);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            var panel = light ? Color.FromArgb(233, 244, 251) : Color.FromArgb(28, 38, 49);
-            var edge = light ? Color.FromArgb(133, 135, 167, 190) : Color.FromArgb(117, 119, 158, 182);
+            // Outside the rounded path remains fully transparent, not a second window backdrop.
+            var edge = light ? Color.FromArgb(95, 135, 167, 190) : Color.FromArgb(91, 119, 158, 182);
             using (var card = Rounded(new RectangleF(.5f, .5f, Width - 1, Height - 1), P(9)))
             using (var tint = new SolidBrush(Color.FromArgb(opacity, panel)))
             using (var pen = new Pen(edge))

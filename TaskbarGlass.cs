@@ -5,15 +5,11 @@ using System.Runtime.InteropServices;
 
 namespace NowCodingQuotaTray
 {
-    // Opt in to Windows 11's own Desktop Acrylic; keep all drawn pixels premultiplied
-    // so the tint can be transparent without dimming text or progress fills.
+    // Let the existing taskbar backdrop show through a single rounded surface.
+    // A second Desktop Acrylic window draws a rectangular plate outside our shape.
     internal static class TaskbarGlass
     {
-        private const int ImmersiveDarkMode = 20, BorderColor = 34, SystemBackdrop = 38, RedirectionBitmapAlpha = 39;
-        private const int DesktopAcrylic = 3, NoBorder = unchecked((int)0xFFFFFFFE);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct Margins { internal int Left, Right, Top, Bottom; }
+        private const int SystemBackdrop = 38, RedirectionBitmapAlpha = 39, NoBackdrop = 1;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct BitmapHeader
@@ -28,8 +24,6 @@ namespace NowCodingQuotaTray
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
         [DllImport("gdi32.dll")]
         private static extern int SetDIBitsToDevice(IntPtr context, int x, int y, uint width, uint height,
             int sourceX, int sourceY, uint firstScan, uint scanLines, IntPtr bits, ref BitmapHeader info, uint usage);
@@ -39,19 +33,11 @@ namespace NowCodingQuotaTray
             return DwmSetWindowAttribute(window, attribute, ref value, sizeof(int));
         }
 
-        internal static void Theme(IntPtr window, bool light) { Attribute(window, ImmersiveDarkMode, light ? 0 : 1); }
-
-        internal static bool TryEnable(IntPtr window, bool light)
+        internal static bool TryEnable(IntPtr window)
         {
             if (Attribute(window, RedirectionBitmapAlpha, 1) < 0) return false; // Windows 11 24H2 or later.
-            Theme(window, light);
-            Attribute(window, BorderColor, NoBorder);
-            var frame = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-            if (DwmExtendFrameIntoClientArea(window, ref frame) >= 0 && Attribute(window, SystemBackdrop, DesktopAcrylic) >= 0) return true;
-            frame = new Margins();
-            DwmExtendFrameIntoClientArea(window, ref frame);
-            Attribute(window, RedirectionBitmapAlpha, 0);
-            return false;
+            Attribute(window, SystemBackdrop, NoBackdrop);
+            return true;
         }
 
         internal static bool CopyPixels(Graphics target, Bitmap source)
