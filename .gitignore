@@ -1,0 +1,14 @@
+/build/
+/dist/
+/outputs/
+*.exe
+*.zip
+*.bin
+*.db
+*.db-*
+*.sqlite*
+*.log
+.env*
+/taskbar-display.txt
+/release-version.txt
+/versions/
