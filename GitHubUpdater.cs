@@ -13,17 +13,21 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("Now Coding Taskbar")]
 [assembly: AssemblyProduct("Now Coding Taskbar")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace NowCodingQuotaTray
 {
     internal static class GitHubUpdater
     {
         internal const string Repository = "liuniang3/nowcoding-taskbar";
-        internal const string VersionText = "1.1.0";
+        internal const string VersionText = "1.1.1";
         internal const string AssetName = "NowCodingTaskbar.exe";
-        private const string Api = "https://api.github.com/repos/" + Repository + "/releases/latest";
+        private const string RepoApi = "https://api.github.com/repos/" + Repository + "/releases/";
+        private const string LatestApi = RepoApi + "latest";
+        private const string AssetApi = RepoApi + "assets/";
+        private const string AssetMediaType = "application/octet-stream";
+        private const string ApiVersion = "2022-11-28";
         private const int MaxSize = 32 * 1024 * 1024;
         private static readonly Version Installed = new Version(VersionText);
         private static readonly Regex TagPattern = new Regex(@"\Av([0-9]+\.[0-9]+\.[0-9]+)\z", RegexOptions.CultureInvariant);
@@ -52,10 +56,10 @@ namespace NowCodingQuotaTray
         internal static async Task<Release> Check()
         {
             using (var client = Client())
-            using (var request = new HttpRequestMessage(HttpMethod.Get, Api))
+            using (var request = new HttpRequestMessage(HttpMethod.Get, LatestApi))
             {
                 request.Headers.Accept.ParseAdd("application/vnd.github+json");
-                request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+                request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", ApiVersion);
                 using (var response = await client.SendAsync(request).ConfigureAwait(false))
                 {
                     if (!response.IsSuccessStatusCode) throw new UserMessage("GitHub 暂时无法返回发布信息（HTTP " + (int)response.StatusCode + "）。");
@@ -79,13 +83,17 @@ namespace NowCodingQuotaTray
                 {
                     var row = value as IDictionary<string, object>;
                     if (!string.Equals(Get(row, "name") as string, AssetName, StringComparison.Ordinal)) continue;
-                    var wanted = new Uri("https://github.com/" + Repository + "/releases/download/" + tag + "/" + AssetName);
+                    var browserUrl = "https://github.com/" + Repository + "/releases/download/" + tag + "/" + AssetName;
                     var hash = Get(row, "digest") as string;
-                    int size;
-                    if (!string.Equals(Get(row, "browser_download_url") as string, wanted.AbsoluteUri, StringComparison.Ordinal) ||
+                    int size; long id;
+                    if (!string.Equals(Get(row, "browser_download_url") as string, browserUrl, StringComparison.Ordinal) ||
+                        !long.TryParse(Convert.ToString(Get(row, "id"), CultureInfo.InvariantCulture), out id) || id <= 0 ||
                         hash == null || !hash.StartsWith("sha256:", StringComparison.Ordinal) || !HashPattern.IsMatch(hash.Substring(7)) ||
                         !int.TryParse(Convert.ToString(Get(row, "size"), CultureInfo.InvariantCulture), out size) || size <= 0 || size > MaxSize) break;
-                    return new Release(version, wanted, hash.Substring(7), size);
+                    var assetUrl = AssetApi + id.ToString(CultureInfo.InvariantCulture);
+                    if (!string.Equals(Get(row, "url") as string, assetUrl, StringComparison.Ordinal)) break;
+                    // Download through the anonymous Releases API with an octet-stream Accept header.
+                    return new Release(version, new Uri(assetUrl + "?download=1"), hash.Substring(7), size);
                 }
             }
             throw new UserMessage("新版没有可校验的 Windows 程序，未进行更新。");
@@ -98,10 +106,17 @@ namespace NowCodingQuotaTray
 
         internal static bool IsReleaseDownload(Uri uri)
         {
-            return uri.IsAbsoluteUri && uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
-                (uri.Host == "release-assets.githubusercontent.com" || uri.Host == "objects.githubusercontent.com" ||
+            if (!uri.IsAbsoluteUri || uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo.Length != 0) return false;
+            if (uri.Host == "api.github.com")
+            {
+                var path = "/repos/" + Repository + "/releases/assets/";
+                long id;
+                return uri.AbsolutePath.StartsWith(path, StringComparison.Ordinal) && uri.Query == "?download=1" &&
+                    long.TryParse(uri.AbsolutePath.Substring(path.Length), NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0;
+            }
+            return uri.Host == "release-assets.githubusercontent.com" || uri.Host == "objects.githubusercontent.com" ||
                  uri.Host == "github-releases.githubusercontent.com" || (uri.Host == "github.com" &&
-                    uri.AbsolutePath.StartsWith("/" + Repository + "/releases/download/", StringComparison.Ordinal)));
+                    uri.AbsolutePath.StartsWith("/" + Repository + "/releases/download/", StringComparison.Ordinal));
         }
 
         private static string VersionFile(Version version)
@@ -156,26 +171,33 @@ namespace NowCodingQuotaTray
                 {
                     if (!IsReleaseDownload(uri)) throw new UserMessage("下载地址不属于配置的 GitHub 发布渠道。");
                     using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
-                    using (var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
                     {
-                        if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400 && response.Headers.Location != null)
-                        { uri = new Uri(uri, response.Headers.Location); continue; }
-                        if (!response.IsSuccessStatusCode) throw new UserMessage("GitHub 下载未完成，请重试。");
-                        using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                        using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        request.Headers.Accept.ParseAdd(AssetMediaType);
+                        if (uri.Host == "api.github.com") request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", ApiVersion);
+                        using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
                         {
-                            var buffer = new byte[65536];
-                            int count, total = 0;
-                            while ((count = await input.ReadAsync(buffer, 0, buffer.Length, timeout.Token).ConfigureAwait(false)) > 0)
+                            if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400 && response.Headers.Location != null)
+                            { uri = new Uri(uri, response.Headers.Location); continue; }
+                            if (!response.IsSuccessStatusCode) throw new UserMessage("GitHub 下载未完成，请重试。");
+                            if (response.Content.Headers.ContentType != null && response.Content.Headers.ContentType.MediaType.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0)
+                                throw new UserMessage("GitHub 返回了发布信息而非程序文件，未进行更新。");
+                            using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                            using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                             {
-                                total += count;
-                                if (total > release.Size) throw new UserMessage("下载大小不符，未进行更新。");
-                                await output.WriteAsync(buffer, 0, count, timeout.Token).ConfigureAwait(false);
+                                var buffer = new byte[65536];
+                                int count, total = 0;
+                                while ((count = await input.ReadAsync(buffer, 0, buffer.Length, timeout.Token).ConfigureAwait(false)) > 0)
+                                {
+                                    total += count;
+                                    if (total > release.Size) throw new UserMessage("下载大小不符，未进行更新。");
+                                    await output.WriteAsync(buffer, 0, count, timeout.Token).ConfigureAwait(false);
+                                }
+                                if (total != release.Size) throw new UserMessage("下载的文件不完整，未进行更新。");
                             }
-                            if (total != release.Size) throw new UserMessage("下载的文件不完整，未进行更新。");
+                            if (!VerifyFile(path, release.Hash)) throw new UserMessage("SHA-256 校验失败，未进行更新。");
+                            return;
                         }
-                        if (!VerifyFile(path, release.Hash)) throw new UserMessage("SHA-256 校验失败，未进行更新。");
-                        return;
                     }
                 }
             }

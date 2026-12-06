@@ -372,6 +372,7 @@ namespace NowCodingQuotaTray
         private readonly int ownProcess;
         private readonly EventWaitHandle openRequested;
         private TaskbarPreferences preferences, preview;
+        private TaskbarSpace taskbarSpace;
         private Snapshot snapshot;
         private Connection connection;
         private bool busy, setting, updating, exiting, locating, displayedStale;
@@ -432,14 +433,18 @@ namespace NowCodingQuotaTray
         {
             if (exiting || locating) return;
             locating = true;
-            var desired = preview ?? preferences;
             try
             {
                 // Explorer's UI Automation provider can be slow; stay off the WinForms UI thread.
-                var slot = await Task.Run(() => TaskbarDock.Read(ownProcess, desired));
-                if (!exiting && desired == (preview ?? preferences)) strip.PlaceAt(slot);
+                var space = await Task.Run(() => TaskbarDock.Read(ownProcess));
+                if (!exiting) { taskbarSpace = space; PlaceStrip(); }
             }
             finally { locating = false; }
+        }
+
+        private void PlaceStrip()
+        {
+            if (!exiting) strip.PlaceAt(taskbarSpace == null ? null : taskbarSpace.Fit(preview ?? preferences));
         }
 
         internal static string Explain(Exception error)
@@ -515,15 +520,15 @@ namespace NowCodingQuotaTray
             }
         }
 
-        private async void Configure()
+        private void Configure()
         {
             if (setting || updating || exiting) return;
             setting = true;
             Present();
             try
             {
-                using (var dialog = new TaskbarSettingsWindow(preferences, async proposed => {
-                    preview = proposed; strip.SetAppearance(proposed); await TrackTaskbar();
+                using (var dialog = new TaskbarSettingsWindow(preferences, proposed => {
+                    preview = proposed; strip.SetAppearance(proposed); PlaceStrip();
                 }))
                 {
                     if (dialog.ShowDialog() == DialogResult.OK)
@@ -537,8 +542,7 @@ namespace NowCodingQuotaTray
             }
             catch (IOException) { MessageBox.Show("显示设置未保存，请检查本机用户目录。", "Now Coding 任务栏"); }
             catch (UnauthorizedAccessException) { MessageBox.Show("显示设置未保存，请检查本机用户目录权限。", "Now Coding 任务栏"); }
-            finally { preview = null; setting = false; Present(); }
-            await TrackTaskbar();
+            finally { preview = null; setting = false; Present(); PlaceStrip(); }
         }
 
         private async Task CheckUpdate()

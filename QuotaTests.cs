@@ -125,13 +125,16 @@ namespace NowCodingQuotaTray
             const string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
             const string tag = "v99.1.0";
             string path = "https://github.com/" + GitHubUpdater.Repository + "/releases/download/" + tag + "/" + GitHubUpdater.AssetName;
-            string payload = "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"" + GitHubUpdater.AssetName + "\",\"size\":3," +
-                "\"digest\":\"sha256:" + digest + "\",\"browser_download_url\":\"" + path + "\"}]}";
+            string asset = "https://api.github.com/repos/" + GitHubUpdater.Repository + "/releases/assets/42";
+            string payload = "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"" + GitHubUpdater.AssetName + "\",\"id\":42,\"size\":3," +
+                "\"digest\":\"sha256:" + digest + "\",\"url\":\"" + asset + "\",\"browser_download_url\":\"" + path + "\"}]}";
             var release = GitHubUpdater.Parse(payload);
             Check(release.Number.ToString(3) == tag.Substring(1) && release.Size == 3 && release.Hash == digest, "new release and exact asset parsed");
             Check(GitHubUpdater.Parse(payload.Replace(tag, "v" + GitHubUpdater.VersionText)) == null, "current release does not update");
             Reject(() => GitHubUpdater.Parse(payload.Replace("github.com", "example.invalid")), "unexpected release URL rejected");
             Reject(() => GitHubUpdater.Parse(payload.Replace(digest, "invalid")), "missing digest rejected");
+            Check(release.Url.AbsoluteUri == asset + "?download=1" && GitHubUpdater.IsReleaseDownload(release.Url), "update downloads use the exact public GitHub asset API");
+            Reject(() => GitHubUpdater.Parse(payload.Replace("/assets/42", "/assets/43")), "release asset ID mismatch rejected");
             Check(GitHubUpdater.IsReleaseDownload(new Uri("https://release-assets.githubusercontent.com/example")) &&
                 !GitHubUpdater.IsReleaseDownload(new Uri("https://github.com/example/another-repo/releases/download/v1/app.exe")) &&
                 !GitHubUpdater.IsReleaseDownload(new Uri("http://release-assets.githubusercontent.com/example")), "redirects limited to HTTPS release hosts");

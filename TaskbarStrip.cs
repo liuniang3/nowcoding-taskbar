@@ -69,10 +69,10 @@ namespace NowCodingQuotaTray
 
     internal sealed class TaskbarSettingsWindow : Form
     {
-        private readonly NumericUpDown minutes, width, height;
-        private readonly TrackBar position, opacity;
+        private readonly NumericUpDown minutes;
+        private readonly TrackBar position, width, height, opacity;
         private readonly CheckBox showWeekly, showText;
-        internal TaskbarPreferences Selected { get { return new TaskbarPreferences((int)minutes.Value, (int)width.Value, (int)height.Value,
+        internal TaskbarPreferences Selected { get { return new TaskbarPreferences((int)minutes.Value, width.Value, height.Value,
             position.Value, opacity.Value, showWeekly.Checked, showText.Checked); } }
 
         internal TaskbarSettingsWindow(TaskbarPreferences initial, Action<TaskbarPreferences> preview)
@@ -92,15 +92,13 @@ namespace NowCodingQuotaTray
             var nearTray = Put("靠通知区", 265, 49, 137);
             nearTray.TextAlign = ContentAlignment.MiddleRight;
 
-            width = Number("宽度", initial.Width, TaskbarPreferences.MinWidth, TaskbarPreferences.MaxWidth, "像素", 87);
-            height = Number("高度", initial.Height, TaskbarPreferences.MinHeight, TaskbarPreferences.MaxHeight, "像素", 120);
+            width = Slider("宽度", initial.Width, TaskbarPreferences.MinWidth, TaskbarPreferences.MaxWidth, 100, 87);
+            height = Slider("高度", initial.Height, TaskbarPreferences.MinHeight, TaskbarPreferences.MaxHeight, 10, 120);
+            var widthLabel = Put(initial.Width + " px", 356, 87, 53);
+            var heightLabel = Put(initial.Height + " px", 356, 120, 53);
             minutes = Number("刷新间隔", initial.Minutes, TaskbarPreferences.MinMinutes, TaskbarPreferences.MaxMinutes, "分钟（1–1440）", 153);
-            Put("背景不透明度", 16, 193, 94);
-            opacity = new TrackBar { Minimum = TaskbarPreferences.MinOpacity, Maximum = 100, Value = initial.Opacity,
-                TickFrequency = 15, AccessibleName = "任务栏背景不透明度" };
-            opacity.SetBounds(111, 188, 233, 34);
+            opacity = Slider("背景不透明度", initial.Opacity, TaskbarPreferences.MinOpacity, 100, 15, 193);
             var percent = Put(initial.Opacity + "%", 356, 193, 48);
-            Controls.Add(opacity);
             Put("显示内容", 16, 236, 80);
             showWeekly = new CheckBox { Text = "显示周额度", Checked = initial.ShowWeekly, AutoSize = true, Location = new Point(111, 239) };
             showText = new CheckBox { Text = "显示文字", Checked = initial.ShowText, AutoSize = true, Location = new Point(247, 239) };
@@ -118,8 +116,8 @@ namespace NowCodingQuotaTray
             Controls.AddRange(new Control[] { reset, cancel, save });
             AcceptButton = save; CancelButton = cancel;
             position.ValueChanged += delegate { preview(Selected); };
-            width.ValueChanged += delegate { preview(Selected); };
-            height.ValueChanged += delegate { preview(Selected); };
+            width.ValueChanged += delegate { widthLabel.Text = width.Value + " px"; preview(Selected); };
+            height.ValueChanged += delegate { heightLabel.Text = height.Value + " px"; preview(Selected); };
             opacity.ValueChanged += delegate { percent.Text = opacity.Value + "%"; preview(Selected); };
             showWeekly.CheckedChanged += delegate { preview(Selected); };
             showText.CheckedChanged += delegate { preview(Selected); };
@@ -140,6 +138,16 @@ namespace NowCodingQuotaTray
             Put(units, 209, top, 185).ForeColor = Style.Muted;
             return field;
         }
+
+        private TrackBar Slider(string name, int value, int low, int high, int ticks, int top)
+        {
+            Put(name, 16, top, 94);
+            var field = new TrackBar { Minimum = low, Maximum = high, Value = value, TickFrequency = ticks,
+                SmallChange = 1, LargeChange = Math.Max(1, ticks / 2), AccessibleName = name };
+            field.SetBounds(111, top - 5, 233, 34);
+            Controls.Add(field);
+            return field;
+        }
     }
 
     internal sealed class TaskbarSlot
@@ -148,6 +156,25 @@ namespace NowCodingQuotaTray
         internal readonly int Dpi;
         internal readonly IntPtr Shell;
         internal TaskbarSlot(Rectangle bounds, int dpi, IntPtr shell) { Bounds = bounds; Dpi = dpi; Shell = shell; }
+    }
+
+    internal sealed class TaskbarSpace
+    {
+        private readonly Rectangle bar, screen;
+        private readonly int leftOccupied, notificationStart, dpi;
+        private readonly IntPtr shell;
+
+        internal TaskbarSpace(Rectangle bar, Rectangle screen, int leftOccupied, int notificationStart, int dpi, IntPtr shell)
+        {
+            this.bar = bar; this.screen = screen; this.leftOccupied = leftOccupied;
+            this.notificationStart = notificationStart; this.dpi = dpi; this.shell = shell;
+        }
+
+        internal TaskbarSlot Fit(TaskbarPreferences desired)
+        {
+            var bounds = TaskbarDock.Position(bar, screen, leftOccupied, notificationStart, dpi, desired);
+            return bounds.IsEmpty ? null : new TaskbarSlot(bounds, dpi, shell);
+        }
     }
 
     // This positions an independent, non-activating window in unused taskbar space.
@@ -202,7 +229,7 @@ namespace NowCodingQuotaTray
             return new Rectangle(left, visible.Top + (visible.Height - height) / 2, width, height);
         }
 
-        internal static TaskbarSlot Read(int ownProcess, TaskbarPreferences desired)
+        internal static TaskbarSpace Read(int ownProcess)
         {
             try
             {
@@ -238,8 +265,7 @@ namespace NowCodingQuotaTray
                     }
                 }
 
-                var target = Position(bar, screen, occupied, notifyRect.Left, dpi, desired);
-                return target.IsEmpty ? null : new TaskbarSlot(target, dpi, shell);
+                return new TaskbarSpace(bar, screen, occupied, notifyRect.Left, dpi, shell);
             }
             catch (ElementNotAvailableException) { return null; } // Explorer may have rebuilt the XAML taskbar.
             catch (COMException) { return null; }
@@ -457,26 +483,36 @@ namespace NowCodingQuotaTray
         {
             int left = P(10), labelWidth = P(31), amountRight = Width - P(10), barStart = left + labelWidth + P(3);
             var color = Accent(allowance, weekly);
-            int thickness = Math.Max(4, Math.Min(P(preferences.ShowText ? 7 : 9), height - P(3)));
+            int thickness = Math.Max(4, Math.Min(P(height >= P(24) ? 10 : 7), height - P(3)));
             var barY = top + (height - thickness) / 2f;
             if (!preferences.ShowText)
             {
                 Bar(g, new RectangleF(left, barY, amountRight - left, thickness), allowance.Ratio, color);
                 return;
             }
-            var text = TotalText(allowance);
-            int measure = (int)Math.Ceiling(g.MeasureString(text, regular, 2000, StringFormat.GenericTypographic).Width);
-            if (amountRight - measure - barStart < P(58))
+            // Keep the horizontal bar dominant: only the remaining amount goes on the strip.
+            // The exact remaining / total pair is always available on hover and in details.
+            var maxAmountWidth = Math.Min(P(90), Width / 4);
+            var text = Style.Money(allowance.Remaining);
+            int measure = MeasureAmount(g, text);
+            if (measure > maxAmountWidth)
             {
-                text = Style.Money(allowance.Remaining);
-                measure = (int)Math.Ceiling(g.MeasureString(text, regular, 2000, StringFormat.GenericTypographic).Width);
+                decimal remaining = allowance.Remaining;
+                text = remaining >= 10000m ? "¥" + (remaining / 10000m).ToString("0.#", CultureInfo.InvariantCulture) + "万"
+                    : "¥" + remaining.ToString("0.#", CultureInfo.InvariantCulture);
+                measure = MeasureAmount(g, text);
             }
-            int amountWidth = Math.Min(measure + P(6), Math.Max(P(42), (amountRight - barStart) * 2 / 3));
+            int amountWidth = Math.Min(measure, maxAmountWidth);
             int amountStart = amountRight - amountWidth;
-            int barWidth = Math.Max(1, amountStart - barStart - P(8));
+            int barWidth = Math.Max(1, amountStart - barStart - P(7));
             Draw(g, weekly ? "周剩" : "日剩", strong, new Rectangle(left, top, labelWidth, height), TextColor, StringAlignment.Near);
             Bar(g, new RectangleF(barStart, barY, barWidth, thickness), allowance.Ratio, color);
             Draw(g, text, regular, new Rectangle(amountStart, top, amountWidth, height), color, StringAlignment.Far);
+        }
+
+        private int MeasureAmount(Graphics g, string text)
+        {
+            return (int)Math.Ceiling(g.MeasureString(text, regular, 2000, StringFormat.GenericTypographic).Width) + P(5);
         }
 
         private void Bar(Graphics g, RectangleF bounds, float ratio, Color color)
