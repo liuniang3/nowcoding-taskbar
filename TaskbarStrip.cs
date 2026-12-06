@@ -329,10 +329,13 @@ namespace NowCodingQuotaTray
         private readonly Font strong = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
         private readonly Font regular = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular);
         private readonly ToolTip hint = new ToolTip { InitialDelay = 350, AutoPopDelay = 7000 };
+        private readonly Timer singleClick = new Timer();
         private TaskbarPreferences preferences = TaskbarPreferences.Default;
         private Snapshot value;
         private bool stale, configured, busy, light, perPixelAlpha;
         private int dpi = 96;
+
+        internal event Action DetailsRequested, RefreshRequested;
 
         internal TaskbarStrip()
         {
@@ -344,8 +347,30 @@ namespace NowCodingQuotaTray
             AutoScaleMode = AutoScaleMode.None;
             TopMost = true;
             Cursor = Cursors.Hand;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw |
+                ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
+            singleClick.Tick += (s, e) => ShowDetails();
+            MouseDown += (s, e) => { if (e.Button != MouseButtons.Left || e.Clicks == 2) singleClick.Stop(); };
+            MouseClick += (s, e) => {
+                if (e.Button != MouseButtons.Left || e.Clicks != 1) return;
+                // Windows delivers the first click of a double-click as a single click.
+                // Only open details once the system double-click window has passed.
+                if (singleClick.Enabled) ShowDetails(); // two separate clicks outside the double-click area
+                singleClick.Interval = Math.Max(1, SystemInformation.DoubleClickTime);
+                singleClick.Start();
+            };
+            MouseDoubleClick += (s, e) => {
+                if (e.Button != MouseButtons.Left) return;
+                singleClick.Stop();
+                if (RefreshRequested != null) RefreshRequested();
+            };
             light = TaskbarDock.LightTheme();
+        }
+
+        private void ShowDetails()
+        {
+            singleClick.Stop();
+            if (Visible && DetailsRequested != null) DetailsRequested();
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -413,6 +438,7 @@ namespace NowCodingQuotaTray
                 if (!example) description += "\n" + (stale ? "上次成功 " : "已更新 ") + Style.When(value.CapturedAt, "MM-dd HH:mm");
             }
             if (error != null) description += "\n" + error;
+            description += "\n单击查看 · 双击刷新";
             if (!example) description += "\n每 " + minutes + " 分钟刷新 · 右键可修改";
             AccessibleDescription = description;
             hint.SetToolTip(this, description);
@@ -555,7 +581,7 @@ namespace NowCodingQuotaTray
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { strong.Dispose(); regular.Dispose(); hint.Dispose(); }
+            if (disposing) { singleClick.Dispose(); strong.Dispose(); regular.Dispose(); hint.Dispose(); }
             base.Dispose(disposing);
         }
     }

@@ -13,15 +13,15 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("Now Coding Taskbar")]
 [assembly: AssemblyProduct("Now Coding Taskbar")]
-[assembly: AssemblyVersion("1.1.3.0")]
-[assembly: AssemblyFileVersion("1.1.3.0")]
+[assembly: AssemblyVersion("1.1.4.0")]
+[assembly: AssemblyFileVersion("1.1.4.0")]
 
 namespace NowCodingQuotaTray
 {
     internal static class GitHubUpdater
     {
         internal const string Repository = "liuniang3/nowcoding-taskbar";
-        internal const string VersionText = "1.1.3";
+        internal const string VersionText = "1.1.4";
         internal const string AssetName = "NowCodingTaskbar.exe";
         private const string RepoApi = "https://api.github.com/repos/" + Repository + "/releases/";
         private const string LatestApi = RepoApi + "latest";

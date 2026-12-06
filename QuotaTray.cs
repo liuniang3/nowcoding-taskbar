@@ -402,10 +402,11 @@ namespace NowCodingQuotaTray
             window = new QuotaWindow(async () => await Refresh(), Bind, menu);
             window.ToggleDetails += Present;
             strip = new TaskbarStrip { ContextMenuStrip = menu };
-            strip.MouseClick += (s, e) => {
-                if (e.Button == MouseButtons.Left && !setting && !updating)
+            strip.DetailsRequested += () => {
+                if (!setting && !updating)
                 { if (window.Visible) window.Hide(); else OpenPanel(); }
             };
+            strip.RefreshRequested += async () => await Refresh();
             Present();
 
             timer = new Timer { Interval = preferences.Minutes * 60 * 1000 };
