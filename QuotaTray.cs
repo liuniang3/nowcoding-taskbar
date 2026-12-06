@@ -368,7 +368,7 @@ namespace NowCodingQuotaTray
         private readonly HttpClient client;
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly ToolStripItem rebind, refresh, settings, checkUpdate;
-        private readonly bool demo;
+        private readonly bool demo, launchedAtLogin;
         private readonly int ownProcess;
         private readonly EventWaitHandle openRequested;
         private TaskbarPreferences preferences, preview;
@@ -378,9 +378,10 @@ namespace NowCodingQuotaTray
         private bool busy, setting, updating, exiting, locating, displayedStale;
         private string problem;
 
-        internal TrayApplication(bool demo, EventWaitHandle openRequested)
+        internal TrayApplication(bool demo, bool launchedAtLogin, EventWaitHandle openRequested)
         {
             this.demo = demo;
+            this.launchedAtLogin = launchedAtLogin;
             this.openRequested = openRequested;
             using (var process = Process.GetCurrentProcess()) ownProcess = process.Id;
             preferences = demo ? TaskbarPreferences.Default : TaskbarPreferences.Load();
@@ -424,8 +425,8 @@ namespace NowCodingQuotaTray
         {
             Application.Idle -= FirstOpen;
             var position = TrackTaskbar();
-            if (demo || connection == null) OpenPanel();
-            else await Refresh();
+            if (connection != null) await Refresh();
+            else if (!launchedAtLogin) OpenPanel();
             await position;
         }
 
@@ -527,7 +528,8 @@ namespace NowCodingQuotaTray
             Present();
             try
             {
-                using (var dialog = new TaskbarSettingsWindow(preferences, proposed => {
+                bool? startAtLogin = ReadStartupSetting();
+                using (var dialog = new TaskbarSettingsWindow(preferences, startAtLogin, proposed => {
                     preview = proposed; strip.SetAppearance(proposed); PlaceStrip();
                 }))
                 {
@@ -537,12 +539,32 @@ namespace NowCodingQuotaTray
                         if (!demo) next.Save();
                         preferences = next;
                         timer.Interval = preferences.Minutes * 60 * 1000;
+                        // A checked and saved option also repairs the target if the EXE was moved.
+                        if (startAtLogin.HasValue && (dialog.StartAtLogin || startAtLogin.Value)) SaveStartupSetting(dialog.StartAtLogin);
                     }
                 }
             }
             catch (IOException) { MessageBox.Show("显示设置未保存，请检查本机用户目录。", "Now Coding 任务栏"); }
             catch (UnauthorizedAccessException) { MessageBox.Show("显示设置未保存，请检查本机用户目录权限。", "Now Coding 任务栏"); }
             finally { preview = null; setting = false; Present(); PlaceStrip(); }
+        }
+
+        private bool? ReadStartupSetting()
+        {
+            if (demo) return null;
+            try { return StartupRegistration.CurrentUser.IsEnabled(); }
+            catch (Exception error) { if (!StartupRegistration.IsAccessError(error)) throw; return null; }
+        }
+
+        private static void SaveStartupSetting(bool enabled)
+        {
+            try { StartupRegistration.CurrentUser.SetEnabled(enabled, Application.ExecutablePath); }
+            catch (Exception error)
+            {
+                if (!(error is UserMessage) && !StartupRegistration.IsAccessError(error)) throw;
+                MessageBox.Show(error is UserMessage ? error.Message : "开机自启设置未保存，请检查当前 Windows 用户的启动项权限。",
+                    "Now Coding 任务栏", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private async Task CheckUpdate()
@@ -561,6 +583,12 @@ namespace NowCodingQuotaTray
                 var next = await GitHubUpdater.Install(release);
                 if (exiting) return;
                 GitHubUpdater.Launch(next, ownProcess);
+                try { StartupRegistration.CurrentUser.FollowUpdate(next); }
+                catch (Exception error)
+                {
+                    // If retargeting is blocked the old EXE can still forward to the verified update.
+                    if (!(error is UserMessage) && !StartupRegistration.IsAccessError(error)) throw;
+                }
                 ExitThread();
             }
             catch (Exception error)
@@ -595,13 +623,14 @@ namespace NowCodingQuotaTray
         private static void Main(string[] args)
         {
             bool demo = args.Length == 1 && args[0] == "--demo";
+            bool launchedAtLogin = args.Length == 1 && args[0] == StartupRegistration.LaunchArgument;
             if (!demo)
             {
                 GitHubUpdater.WaitForPrevious(args);
                 string next = GitHubUpdater.ActiveUpgrade();
                 if (next != null)
                 {
-                    try { GitHubUpdater.Launch(next, 0); return; }
+                    try { GitHubUpdater.Launch(next, 0, launchedAtLogin); return; }
                     catch (System.ComponentModel.Win32Exception) { }
                     catch (UserMessage) { }
                 }
@@ -615,6 +644,7 @@ namespace NowCodingQuotaTray
             {
                 if (!first)
                 {
+                    if (launchedAtLogin) return;
                     EventWaitHandle existing;
                     if (EventWaitHandle.TryOpenExisting(showEvent, out existing)) { using (existing) existing.Set(); }
                     else MessageBox.Show("额度工具已在运行。如果是旧版，请先从通知区退出旧版，再启动此版本。", "Now Coding 订阅额度");
@@ -623,7 +653,7 @@ namespace NowCodingQuotaTray
                 try
                 {
                     using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, showEvent))
-                        Application.Run(new TrayApplication(demo, signal));
+                        Application.Run(new TrayApplication(demo, launchedAtLogin, signal));
                 }
                 finally { gate.ReleaseMutex(); }
             }

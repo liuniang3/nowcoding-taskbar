@@ -71,14 +71,15 @@ namespace NowCodingQuotaTray
     {
         private readonly NumericUpDown minutes;
         private readonly TrackBar position, width, height, opacity;
-        private readonly CheckBox showWeekly, showText;
+        private readonly CheckBox showWeekly, showText, startup;
         internal TaskbarPreferences Selected { get { return new TaskbarPreferences((int)minutes.Value, width.Value, height.Value,
             position.Value, opacity.Value, showWeekly.Checked, showText.Checked); } }
+        internal bool StartAtLogin { get { return startup.Checked; } }
 
-        internal TaskbarSettingsWindow(TaskbarPreferences initial, Action<TaskbarPreferences> preview)
+        internal TaskbarSettingsWindow(TaskbarPreferences initial, bool? startAtLogin, Action<TaskbarPreferences> preview)
         {
             Text = "Now Coding · 任务栏与刷新设置";
-            ClientSize = new Size(425, 363);
+            ClientSize = new Size(425, 397);
             Font = new Font("Microsoft YaHei UI", 9f);
             BackColor = Style.Background; ForeColor = Style.Ink;
             StartPosition = FormStartPosition.CenterScreen;
@@ -103,16 +104,21 @@ namespace NowCodingQuotaTray
             showWeekly = new CheckBox { Text = "显示周额度", Checked = initial.ShowWeekly, AutoSize = true, Location = new Point(111, 239) };
             showText = new CheckBox { Text = "显示文字", Checked = initial.ShowText, AutoSize = true, Location = new Point(247, 239) };
             Controls.AddRange(new Control[] { showWeekly, showText });
-            var note = Put("横条只占任务栏空位；关闭文字后仍可悬停查看。", 16, 277, 387);
+            Put("启动", 16, 269, 80);
+            startup = new CheckBox { Text = "开机自启（登录 Windows 后启动）", Checked = startAtLogin == true,
+                Enabled = startAtLogin.HasValue, AutoSize = true, Location = new Point(111, 272) };
+            Controls.Add(startup);
+            var note = Put("横条只占任务栏空位；关闭文字后仍可悬停查看。", 16, 311, 387);
             note.ForeColor = Style.Muted;
-            var reset = Style.Button("默认值"); reset.SetBounds(16, 318, 80, 29);
+            var reset = Style.Button("默认值"); reset.SetBounds(16, 352, 80, 29);
             reset.Click += delegate {
                 var standard = TaskbarPreferences.Default;
                 width.Value = standard.Width; height.Value = standard.Height; minutes.Value = standard.Minutes; position.Value = standard.Position;
                 opacity.Value = standard.Opacity; showWeekly.Checked = standard.ShowWeekly; showText.Checked = standard.ShowText;
+                startup.Checked = false;
             };
-            var cancel = Style.Button("取消"); cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(231, 318, 77, 29);
-            var save = Style.Button("保存", true); save.DialogResult = DialogResult.OK; save.SetBounds(317, 318, 84, 29);
+            var cancel = Style.Button("取消"); cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(231, 352, 77, 29);
+            var save = Style.Button("保存", true); save.DialogResult = DialogResult.OK; save.SetBounds(317, 352, 84, 29);
             Controls.AddRange(new Control[] { reset, cancel, save });
             AcceptButton = save; CancelButton = cancel;
             position.ValueChanged += delegate { preview(Selected); };

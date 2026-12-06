@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace NowCodingQuotaTray
 {
@@ -60,6 +61,7 @@ namespace NowCodingQuotaTray
                 using (var client = new HttpClient(new FakeNetwork(HttpStatusCode.Unauthorized, "not printed")))
                     Reject(() => SubscriptionReader.Fetch(client, connection, CancellationToken.None).GetAwaiter().GetResult(), "401 handled");
                 TestTaskbar();
+                TestStartup();
                 TestUpdate();
                 if (args.Length == 2 && args[0] == "--preview") Render(args[1]);
                 return 0;
@@ -120,6 +122,37 @@ namespace NowCodingQuotaTray
             Check(TaskbarDock.Position(new Rectangle(0, 1078, 1920, 48), screen, 1080, 1600, 96, standard).IsEmpty, "hide with auto-hidden taskbar");
         }
 
+        private static void TestStartup()
+        {
+            var sandbox = @"Software\NowCodingTaskbar.Tests-" + Guid.NewGuid().ToString("N");
+            const string exe = @"C:\Sample Apps\Now Coding\NowCodingTaskbar.exe";
+            const string updated = @"C:\Sample Apps\Now Coding\versions\99.1.0\NowCodingTaskbar.exe";
+            try
+            {
+                using (var root = Registry.CurrentUser.CreateSubKey(sandbox))
+                {
+                    var settings = new StartupRegistration(root, "TestRun");
+                    Check(!settings.IsEnabled(), "startup defaults to disabled");
+                    settings.FollowUpdate(updated);
+                    Check(!settings.IsEnabled() && root.GetSubKeyNames().Length == 0, "updating does not opt in to startup");
+                    using (var key = root.CreateSubKey("TestRun")) key.SetValue("AnotherApp", "unchanged");
+                    settings.SetEnabled(true, exe);
+                    Check(settings.IsEnabled(), "explicitly opting in enables startup");
+                    using (var key = root.OpenSubKey("TestRun"))
+                        Check((string)key.GetValue(StartupRegistration.ValueName) == "\"" + exe + "\" --autostart" &&
+                            key.GetValueKind(StartupRegistration.ValueName) == RegistryValueKind.String, "startup command uses a quoted direct executable path");
+                    settings.FollowUpdate(updated);
+                    using (var key = root.OpenSubKey("TestRun"))
+                        Check((string)key.GetValue(StartupRegistration.ValueName) == "\"" + updated + "\" --autostart", "enabled startup follows updates");
+                    settings.SetEnabled(false, null);
+                    settings.SetEnabled(false, null);
+                    using (var key = root.OpenSubKey("TestRun"))
+                        Check(!settings.IsEnabled() && (string)key.GetValue("AnotherApp") == "unchanged", "opt-out removes only this app's entry");
+                }
+            }
+            finally { Registry.CurrentUser.DeleteSubKeyTree(sandbox, false); }
+        }
+
         private static void TestUpdate()
         {
             const string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -157,7 +190,7 @@ namespace NowCodingQuotaTray
             using (var client = SubscriptionReader.NewHttpClient())
             using (var bind = new BindWindow(client, null))
             using (var strip = new TaskbarStrip())
-            using (var settings = new TaskbarSettingsWindow(TaskbarPreferences.Default, p => {}))
+            using (var settings = new TaskbarSettingsWindow(TaskbarPreferences.Default, false, p => {}))
             {
                 var sample = Snapshot.Example(DateTimeOffset.UtcNow);
                 quota.UpdateContent(sample, false, false, true, false, 15, null);

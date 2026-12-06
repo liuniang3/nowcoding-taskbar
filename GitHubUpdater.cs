@@ -13,15 +13,15 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("Now Coding Taskbar")]
 [assembly: AssemblyProduct("Now Coding Taskbar")]
-[assembly: AssemblyVersion("1.1.2.0")]
-[assembly: AssemblyFileVersion("1.1.2.0")]
+[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyFileVersion("1.1.3.0")]
 
 namespace NowCodingQuotaTray
 {
     internal static class GitHubUpdater
     {
         internal const string Repository = "liuniang3/nowcoding-taskbar";
-        internal const string VersionText = "1.1.2";
+        internal const string VersionText = "1.1.3";
         internal const string AssetName = "NowCodingTaskbar.exe";
         private const string RepoApi = "https://api.github.com/repos/" + Repository + "/releases/";
         private const string LatestApi = RepoApi + "latest";
@@ -219,10 +219,12 @@ namespace NowCodingQuotaTray
                 info.FileMinorPart == version.Minor && info.FileBuildPart == version.Build;
         }
 
-        internal static void Launch(string path, int waitForPid)
+        internal static void Launch(string path, int waitForPid, bool launchedAtLogin = false)
         {
+            var args = waitForPid != 0 ? "--wait-for " + waitForPid.ToString(CultureInfo.InvariantCulture) :
+                launchedAtLogin ? StartupRegistration.LaunchArgument : "";
             using (var started = Process.Start(new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(path), Arguments = waitForPid == 0 ? "" : "--wait-for " + waitForPid.ToString(CultureInfo.InvariantCulture) }))
+                WorkingDirectory = Path.GetDirectoryName(path), Arguments = args }))
             { if (started == null) throw new UserMessage("新版未能启动。可退出后重新双击程序。"); }
         }
 

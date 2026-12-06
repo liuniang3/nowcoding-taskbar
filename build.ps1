@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force -Path $release, $build | Out-Null
 $app = Join-Path $release 'NowCodingTaskbar.exe'
 $common = @('/nologo', '/codepage:65001', '/optimize+', '/warn:4', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Net.Http.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll')
 $common += 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll' | ForEach-Object { '/r:' + (Join-Path $wpf $_) }
-$sources = 'QuotaData.cs', 'QuotaTray.cs', 'TaskbarStrip.cs', 'TaskbarGlass.cs', 'GitHubUpdater.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'QuotaData.cs', 'QuotaTray.cs', 'TaskbarStrip.cs', 'TaskbarGlass.cs', 'GitHubUpdater.cs', 'StartupRegistration.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 
 & $compiler @common '/target:winexe' "/out:$app" @sources
 if ($LASTEXITCODE -ne 0) { throw "Application build failed: $LASTEXITCODE" }
